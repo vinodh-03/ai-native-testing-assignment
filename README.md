@@ -1,60 +1,113 @@
-# Section A — Testing what the happy path can't see
+# AI-Native Testing — Canvas, Crypto Replay & Shadow DOM
 
-**Candidate:** Vinod Gundu, final-year B.Tech CSE, GITAM University,
-Visakhapatnam · **Role:** Generative AI, Frugal Testing.
-AI use is explicitly permitted for this assignment; the code is kept
-small and explainable so every line can be defended in an interview.
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Playwright](https://img.shields.io/badge/Playwright-Chromium-2EAD33?logo=playwright&logoColor=white)
+![WebSocket](https://img.shields.io/badge/WebSocket-RFC%206455-010101)
+![HMAC](https://img.shields.io/badge/HMAC-SHA512-orange)
+![Accessibility](https://img.shields.io/badge/Accessibility-Tree-blue)
+![Tests](https://img.shields.io/badge/tests-43%20passing-brightgreen)
 
-**Thesis.** Each question in this section removes one surface that
-ordinary test automation relies on — Q1 removes the DOM (a canvas has
-no elements to select, and its data arrives over a WebSocket that can
-be delayed and corrupted in transit), Q2 removes the assumption that a
-validly signed, fresh request is a legitimate one (a captured packet
-replayed 150 ms later is both), and Q3 removes page-JavaScript
-visibility itself (a closed shadow root is sealed by platform design).
-The common technique is to stop asserting on the convenient surface
-and start asserting on the real one: painted pixels instead of
-selectors, single-use server state instead of signature validity, and
-the browser's own accessibility/driver channels instead of page-side
-traversal — with every claim backed by a captured run, not a
-description of one.
+**By [Vinod Gundu](https://github.com/vinodh-03)** · Final-year B.Tech CSE, GITAM University, Visakhapatnam
+Generative AI assignment — Frugal Testing / BuildNexTech. AI tools were explicitly permitted for this assignment; the code is kept small and explainable so I can defend every line in an interview.
 
-## Questions → technique → evidence
+> **Testing what the happy path can't see.** Each problem removes one surface ordinary test automation relies on — the DOM, the assumption that a validly signed request is legitimate, and page-JavaScript visibility itself. The fix in all three: stop asserting on the convenient surface, start asserting on the real one.
 
-| Q | What breaks naive automation | Technique | Measured evidence (in `run_log.txt`) |
+## At a glance
+
+| Problem | What breaks naive automation | My approach | Measured result |
 |---|---|---|---|
-| [Q1 — Canvas + WebSocket](q1_canvas_websocket/README.md) | No DOM to select; coordinates drift; stream delay grows; corrupted balance `1e+7` is valid JS number syntax | Playwright WebSocket interception with Fibonacci delay (cap 8 s); rAF pixel-coordinate engine (gray→green, repaint-stable); circuit breaker on drift/stale frames; in-transit corruption vs exception boundary | Delay schedule `[1000,1000,2000,3000,5000,8000]` ms exact; breaker tripped at 21.9 px drift; hover→drag 15 px→click in **48–63 ms** (budget 100 ms, 3 runs); boundary held last good balance `1250`; 10/10 unit tests |
-| [Q2 — Crypto replay](q2_crypto_replay/README.md) | Replay at +150 ms is still fresh *and* validly signed — freshness and MAC checks alone pass it | Header-chained state (id/nonce/salt/ts); HMAC-SHA512 over raw body + µs timestamp + salt; server burns the **nonce itself** under a lock; vulnerable mode isolates the one missing check | Protected: replay **409** at measured **150.112 ms**, `mutation_count == 1`. Vulnerable demo: duplicate 200, CRITICAL alert raised. **14/14 edge cases**: tampered MAC/body, expired/future ts, wrong nonce, re-signed nonce reuse, 8-way concurrent replay (exactly one wins) |
-| [Q3 — Sealed shadow DOM](q3_shadow_dom/README.md) | `host.shadowRoot` is `null` for closed roots; obfuscated class regenerates per reload | Layered escalation: (1) recursive open-root traversal scored on role + `data-qa-state`, never class, with sealed-boundary reporting; (2) CDP accessibility tree / DOM pierce via `backendDOMNodeId`; (3) pre-load `attachShadow` instrumentation (own pages only). Plus Q3(b) accessibility-tree CoT system prompt | **19/19 Node tests**; real Chromium: plain demo `sealed` at `payment-terminal` (`shadowRoot === null` confirmed), `?instrument=1` found + clicked; locked-token button never treated as target; ambiguity refuses to guess |
+| [Q1 — Canvas + WebSocket](q1_canvas_websocket/README.md) | No DOM to select; coordinates drift; stream delay grows; corrupted balance `1e+7` is valid JS | Playwright WebSocket interception, Fibonacci delay, rAF pixel engine, circuit breaker | Delays `[1000,1000,2000,3000,5000,8000]` ms exact · hover→drag→click **48–63 ms** · 10/10 unit tests |
+| [Q2 — Crypto replay](q2_crypto_replay/README.md) | A packet replayed at +150 ms is still fresh *and* validly signed | HMAC-SHA512 + single-use nonce burned under lock | Replay rejected **409** at **150.1 ms**, `mutation_count == 1` · 14/14 edge cases |
+| [Q3 — Sealed shadow DOM](q3_shadow_dom/README.md) | `host.shadowRoot` is `null`; obfuscated classes regenerate | Role/state-scored traversal, sealed-boundary reporting, CDP accessibility escalation | **19/19 Node tests** · sealed boundary correctly reported in real Chromium |
 
-## How to run everything
+## Q1 — Dynamic canvas state drifts & async race interception
 
-Each folder is self-contained and starts its own servers on ephemeral
-ports. Total wall time ≈ 20 seconds.
+A live canvas tile streams state over WebSocket. I intercept the socket in Playwright, inject a dynamically scaling Fibonacci delay (1s × step, capped at 8s), poll painted pixels with `requestAnimationFrame` until the tile turns from gray (loading) to green (active), then fire hover → drag 15px → click inside a 100 ms budget. A circuit breaker recalibrates when coordinates drift, and an in-transit corrupted balance (`1e+7`) must trip the frontend exception boundary instead of silently corrupting state.
 
-```bash
-# Q1 — needs Playwright + Chromium for the end-to-end run
-cd q1_canvas_websocket
-python3 -m unittest test_unit -v          # 10 unit tests, stdlib only
-pip install -r requirements.txt && python -m playwright install chromium
-python3 test_canvas_websocket.py          # ~14 s, exit 0 = all checks pass
-cd ..
-
-# Q2 — gateway and edge tests are stdlib-only; client uses requests
-cd q2_crypto_replay
-python3 run_demo.py                       # protected + vulnerable + edge paths
-cd ..
-
-# Q3 — Node for unit tests; Playwright only for the browser check
-cd q3_shadow_dom
-node test_node.js                         # 19 checks, no installs
-python3 browser_check.py                  # headless Chromium demo check
-cd ..
+```mermaid
+flowchart LR
+    S[Canvas testbed server<br/>hand-written RFC 6455] -->|WebSocket stream| I[Playwright route_web_socket<br/>Fibonacci delay + corruption]
+    I --> C[HTML5 canvas tile]
+    C --> P[rAF pixel polling<br/>gray to green]
+    P --> B{Drift or stale frame?}
+    B -->|yes| R[Circuit breaker<br/>recalibrate offsets]
+    R --> P
+    B -->|no| A[Hover, drag 15px, click<br/>48-63 ms measured]
 ```
 
-Every `run_log.txt` is captured output of an actual run of the code as
-submitted (regenerated after the final code change in each folder),
-and every number in the tables above comes from those logs.
+| Check | Result |
+|---|---|
+| Delay schedule | `[1000, 1000, 2000, 3000, 5000, 8000]` ms — exact |
+| Circuit breaker | Tripped at 21.9 px drift, recalibrated to 3.8 px |
+| Interaction chain | 48–63 ms over 3 runs (budget 100 ms) |
+| Corrupted balance `1e+7` | Exception boundary tripped, last good balance `1250` kept |
+
+![Canvas after click](q1_canvas_websocket/after_click.png)
+![Exception boundary](q1_canvas_websocket/error_boundary.png)
+
+## Q2 — Cryptographic replay, stateful nonces & hash-chain chaining
+
+Public mock APIs don't issue nonces or HMAC challenges, so I built a local gateway: POST returns a transaction id, nonce, salt and timestamp in headers; the client PUTs an update signed with `X-Frugal-Mac` = HMAC-SHA512 over the raw body + microsecond timestamp + salt. Then the identical packet is replayed within exactly 150 ms. Freshness and signature checks both pass a replay — only burning the single-use nonce under a lock stops it.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Local gateway
+    C->>G: POST /transactions
+    G-->>C: id + nonce + salt + timestamp (headers)
+    C->>G: PUT update + X-Frugal-Mac (HMAC-SHA512)
+    G-->>C: 200, nonce burned
+    C->>G: Replay identical packet at +150 ms
+    G-->>C: 409 Conflict, mutation_count stays 1
+```
+
+| Check | Result |
+|---|---|
+| Protected replay | **409** at measured 150.1 ms, exactly one mutation |
+| Vulnerable demo (protection off) | Duplicate 200 → CRITICAL vulnerability alert raised |
+| Edge cases | 14/14 — tampered body/MAC 401, expired/future ts 422, re-signed nonce reuse 409, 8 concurrent replays → 1×200 + 7×409 |
+
+## Q3 — Sealed shadow DOM pathfinding & accessibility refactoring
+
+Deeply nested shadow roots with regenerating obfuscated classes. My traversal scores candidates on role + accessible name + `data-qa-state` — class names are never consulted, ambiguity is refused rather than guessed, and a closed root is reported honestly as sealed instead of fabricating a find. Escalation path: CDP accessibility tree. The folder also contains a Chain-of-Thought system prompt that forces an LLM to reason only over the accessibility tree (roles, names, aria-live), forbidding IDs, absolute XPaths, text matching and CSS.
+
+```mermaid
+flowchart TD
+    A[Open shadow roots] --> B[Recursive traversal<br/>role + name + state scoring]
+    B --> C{Found unambiguously?}
+    C -->|yes| D[Click target]
+    C -->|ambiguous| E[Refuse, report candidates]
+    C -->|closed root| F[Report sealed boundary]
+    F --> G[Escalate: CDP accessibility tree]
+```
+
+| Check | Result |
+|---|---|
+| Node test suite | 19/19 pass |
+| Plain demo in Chromium | `sealed` at payment-terminal, `shadowRoot === null` confirmed |
+| Instrumented hook | Button found through 4 roots and clicked |
+| Locked-token decoy | Never treated as the target |
+
+## How to run
+
+Each folder is self-contained and starts its own servers on ephemeral ports. Total wall time ≈ 20 seconds. Every `run_log.txt` is captured output from an actual run.
+
+```bash
+# Q1 — Playwright + Chromium for the end-to-end run
+cd q1_canvas_websocket
+python3 -m unittest test_unit -v
+pip install -r requirements.txt && python -m playwright install chromium
+python3 test_canvas_websocket.py
+
+# Q2 — stdlib gateway, requests client
+cd ../q2_crypto_replay
+python3 run_demo.py
+
+# Q3 — Node tests, Playwright browser check
+cd ../q3_shadow_dom
+node test_node.js
+python3 browser_check.py
+```
 
 ## Design decisions (shared across questions)
 
@@ -116,3 +169,7 @@ and every number in the tables above comes from those logs.
   has a demo default (env-overridable; production = KMS), and Q3's
   Layer-3 hook is only legitimate pre-load on pages you own. Neither
   pattern should be copied into a real gateway or a third-party site.
+
+---
+
+**Vinod Gundu** · [GitHub](https://github.com/vinodh-03) · [LinkedIn](https://www.linkedin.com/in/vinod-gundu-a4b9733b4) · [Teamdino.in](https://www.teamdino.in)

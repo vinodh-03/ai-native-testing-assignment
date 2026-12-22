@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Q1 Canvas WebSocket Testbed</title>
+<style>
+  /* Canvas fills the viewport at (0,0) on purpose: canvas pixel
+     coordinates == page mouse coordinates, so the automation never
+     needs a bounding-box lookup to translate coordinates. */
+  html, body { margin: 0; padding: 0; background: #111418; overflow: hidden; }
+  canvas { display: block; }
+  #error-boundary {
+    display: none; position: fixed; left: 24px; bottom: 24px; max-width: 560px;
+    background: #3a0d0d; color: #ffb4b4; border: 2px solid #d32f2f;
+    border-radius: 8px; padding: 14px 18px; font: 15px/1.45 monospace;
+  }
+  #error-boundary strong { color: #fff; }
+</style>
+</head>
+<body>
+<canvas id="stage" width="900" height="600"></canvas>
+<div id="error-boundary" role="alert"></div>
+
+<script>
+"use strict";
+/*
+ * Local canvas-streaming testbed page.
+ *
+ * The server pushes state over a WebSocket:
+ *   {type:"state", seq, tile:"loading"|"active", balance:"1250",
+ *    offset:{x, y}}
+ * The tile is drawn GRAY while loading and GREEN when active, at
+ * BASE + offset. The offset can move between messages (grid drift),
+ * which is exactly what the automation's coordinate engine must track
+ * by watching pixels, not by trusting fixed coordinates.
+ *
+ * Balance is a string on the wire and must be a plain non-negative
+ * integer. Anything else ("1e+7", "99.999", "-5", "") trips the
+ * exception boundary instead of being silently coerced by Number().
+ */
+const canvas = document.getElementById("stage");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
+const boundaryEl = document.getElementById("error-boundary");
+
+const TILE = { w: 220, h: 130 };
+const BASE = { x: 320, y: 220 };
+const COLORS = {
+  loading: [128, 128, 128],   // gray  #808080
+  active:  [0, 200, 80],      // green #00c850
+  error:   [211, 47, 47],     // red   #d32f2f
+};
+
+const state = {
+  tile: "loading",
+  balance: "0",
+  offset: { x: 0, y: 0 },
+  dragOffset: { x: 0, y: 0 },   // extra offset added by user dragging
+  hover: false,
+  clicked: false,
+  clickCount: 0,
+  lastSeq: -1,
+};
+window.__state = state;
+window.__events = [];           // {kind, x, y, t} t = performance.now()
+window.__exceptionBoundary = null;
+
+function tilePos() {
+  return {
+    x: BASE.x + state.offset.x + state.dragOffset.x,
+    y: BASE.y + state.offset.y + state.dragOffset.y,
+  };
+}
+
+function validateBalance(raw) {
+  // Strict on purpose: Number("1e+7") === 10000000 and
+  // Number("99.999") === 99.999 would both "work" and silently
+  // corrupt a balance that must be whole units.
+  if (typeof raw !== "string" || !/^[0-9]+$/.test(raw)) return false;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n <= 1000000;
+}
+window.__validateBalance = validateBalance;
+
+function tripExceptionBoundary(raw, seq) {
+  const info = {
+    tripped: true,
+    reason: "Invalid balance received over WebSocket: " + JSON.stringify(raw),
+    rawBalance: raw,
+    seq: seq,
+    t: performance.now(),
+  };
+  window.__exceptionBoundary = info;
+  boundaryEl.innerHTML =
+    "<strong>Exception boundary:</strong> invalid balance " +
+    JSON.stringify(raw) + " rejected (seq " + seq +
+    "). Last good balance kept: " + state.balance;
+  boundaryEl.style.display = "block";
+  console.error("[exception-boundary]", info.reason);
+  draw();
+}
+
+function draw() {
+  ctx.fillStyle = "#111418";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#9aa4b2";
+  ctx.font = "20px monospace";
+  ctx.fillText("Canvas streaming testbed", 24, 40);
+  ctx.font = "14px monospace";
+  ctx.fillText("state: " + state.tile + "   seq: " + state.lastSeq, 24, 66);
+
+  const p = tilePos();
+  const c = window.__exceptionBoundary ? COLORS.error
+          : state.tile === "active" ? COLORS.active : COLORS.loading;
+  ctx.fillStyle = "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
+  ctx.fillRect(p.x, p.y, TILE.w, TILE.h);
+  if (state.hover) {
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(p.x + 2, p.y + 2, TILE.w - 4, TILE.h - 4);
+  }
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 26px monospace";
+  ctx.fillText(state.tile === "active" ? "ACTIVE" : "LOADING", p.x + 18, p.y + 42);
+  ctx.font = "20px monospace";
+  ctx.fillText("Balance: " + state.balance, p.x + 18, p.y + 76);
+  ctx.font = "15px monospace";
+  ctx.fillText(state.clicked ? "CLICKED x" + state.clickCount : "hover / drag / click me",
+               p.x + 18, p.y + 106);
+}
+
+/* ---- pointer handling: hover, drag (moves the tile), click ---- */
+let dragging = null;
+function insideTile(x, y) {
+  const p = tilePos();
+  return x >= p.x && x <= p.x + TILE.w && y >= p.y && y <= p.y + TILE.h;
+}
+function record(kind, e) {
+  window.__events.push({ kind, x: e.clientX, y: e.clientY, t: performance.now() });
+}
+canvas.addEventListener("mousemove", (e) => {
+  if (dragging) {
+    state.dragOffset.x = dragging.startDragX + (e.clientX - dragging.startX);
+    state.dragOffset.y = dragging.startDragY + (e.clientY - dragging.startY);
+    record("drag", e);
+  } else {
+    state.hover = insideTile(e.clientX, e.clientY);
+    if (state.hover) record("hover", e);
+  }
+  draw();
+});
+canvas.addEventListener("mousedown", (e) => {
+  record("mousedown", e);
+  if (insideTile(e.clientX, e.clientY)) {
+    dragging = { startX: e.clientX, startY: e.clientY,
+                 startDragX: state.dragOffset.x, startDragY: state.dragOffset.y };
+  }
+});
+let suppressNextClick = false;
+canvas.addEventListener("mouseup", (e) => {
+  record("mouseup", e);
+  // A drag ends with a click event too; real UIs ignore that one so
+  // "drag, then click" counts as exactly one click.
+  if (dragging && Math.abs(e.clientX - dragging.startX) > 5) suppressNextClick = true;
+  dragging = null;
+  draw();
+});
+canvas.addEventListener("click", (e) => {
+  if (suppressNextClick) { suppressNextClick = false; return; }
+  record("click", e);
+  if (insideTile(e.clientX, e.clientY) && state.tile === "active"
+      && !window.__exceptionBoundary) {
+    state.clicked = true;
+    state.clickCount += 1;
+    sendToServer({ type: "tile_clicked", count: state.clickCount });
+  }
+  draw();
+});
+
+/* ---- WebSocket state stream ---- */
+const ws = new WebSocket("ws://" + location.host + "/ws");
+function sendToServer(obj) {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
+window.__sendToServer = sendToServer;   // lets the test ask for an update
+
+ws.onmessage = (event) => {
+  let msg;
+  try { msg = JSON.parse(event.data); } catch (err) {
+    tripExceptionBoundary(String(event.data), -1);
+    return;
+  }
+  if (msg.type !== "state") return;
+  if (!validateBalance(msg.balance)) {
+    tripExceptionBoundary(msg.balance, msg.seq);
+    return;   // keep last good state; do not apply corrupted update
+  }
+  state.tile = msg.tile;
+  state.balance = msg.balance;
+  state.offset = msg.offset || { x: 0, y: 0 };
+  state.lastSeq = msg.seq;
+  draw();
+};
+ws.onopen = () => sendToServer({ type: "hello" });
+
+draw();
+</script>
+</body>
+</html>

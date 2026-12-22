@@ -1,0 +1,5 @@
+# Only the automation needs a dependency.
+# server.py and index.html are Python-stdlib / vanilla JS only.
+playwright>=1.49
+# After pip install, fetch the browser once:
+#   python -m playwright install chromium

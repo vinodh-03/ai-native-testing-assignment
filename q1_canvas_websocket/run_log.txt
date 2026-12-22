@@ -1,0 +1,64 @@
+$ python3 -m unittest test_unit -v
+test_delay_cap_never_exceeded (test_unit.TestFibonacciDelay.test_delay_cap_never_exceeded) ... ok
+test_delay_monotonic_non_decreasing (test_unit.TestFibonacciDelay.test_delay_monotonic_non_decreasing) ... ok
+test_delay_schedule_exact (test_unit.TestFibonacciDelay.test_delay_schedule_exact) ... ok
+test_delay_step_is_one_based (test_unit.TestFibonacciDelay.test_delay_step_is_one_based) ... ok
+test_fib_rejects_negative (test_unit.TestFibonacciDelay.test_fib_rejects_negative) ... ok
+test_fib_values (test_unit.TestFibonacciDelay.test_fib_values) ... ok
+test_accept_key_matches_rfc6455_example (test_unit.TestWebSocketCodec.test_accept_key_matches_rfc6455_example) ... ok
+test_encode_frame_length_boundaries (test_unit.TestWebSocketCodec.test_encode_frame_length_boundaries) ... ok
+test_encode_frame_short_length (test_unit.TestWebSocketCodec.test_encode_frame_short_length) ... ok
+test_read_frame_unmasks_client_frame (test_unit.TestWebSocketCodec.test_read_frame_unmasks_client_frame) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.001s
+
+OK
+
+$ python3 test_canvas_websocket.py
+[  0.00s] [test] bundled testbed server on http://127.0.0.1:39775/
+[  0.48s] [test] headless shell not installed; falling back to full Chromium build
+[server] "GET / HTTP/1.1" 200 -
+[server] "GET /ws HTTP/1.1" 101 -
+[server] websocket connected
+[server] sent seq=0 tile=loading balance=1000 offset={'x': 0, 'y': 0}
+[  1.14s] [test] page loaded: http://127.0.0.1:39775/
+[  1.14s] [intercept] seq=0 step=1 fib=1 delay=1000ms tile=loading balance=1000
+[server] received {'type': 'hello'}
+[server] sent seq=1 tile=loading balance=1000 offset={'x': 0, 'y': 0}
+[  1.55s] [intercept] seq=1 step=2 fib=1 delay=1000ms tile=loading balance=1000
+[server] sent seq=2 tile=loading balance=1100 offset={'x': 8, 'y': 4}
+[  1.94s] [intercept] seq=2 step=3 fib=2 delay=2000ms tile=loading balance=1100
+[  2.15s] [intercept] seq=0 delivered to page
+[server] sent seq=3 tile=active balance=1250 offset={'x': 24, 'y': 12}
+[  2.34s] [intercept] seq=3 step=4 fib=3 delay=3000ms tile=active balance=1250
+[  2.55s] [intercept] seq=1 delivered to page
+[server] sent seq=4 tile=active balance=1250 offset={'x': 24, 'y': 12}
+[  2.74s] [intercept] seq=4 step=5 fib=5 delay=5000ms tile=active balance=1250
+[  3.94s] [intercept] seq=2 delivered to page
+[  5.34s] [intercept] seq=3 delivered to page
+[  5.39s] [pixels] gray tile centroid (434,286) -> green tile centroid (454,296) after 254 rAF frames
+[  5.39s] [breaker] TRIP #1 (attempt 1): centroid deviation 21.9px > 20px grid cell -- recalibrating grid offset to (454,296)
+[  5.39s] [breaker] closed: deviation 3.8px, frame age 0ms -- coordinates trusted
+[  5.45s] [chain] after drag: centroid (457,296) -> (473,298), shift +15.3px
+[  5.46s] [chain] op timings ms: hover=22, drag=57, rescan=60, click=63
+[server] received {'type': 'tile_clicked', 'count': 1}
+[  5.46s] [chain] events: hover -> mousedown -> drag -> drag -> mouseup -> mousedown -> mouseup -> click
+[  5.46s] [chain] pixel validation -> click: 63.3ms (budget 100ms)
+[  5.46s] [test] chain OK: hover->drag 15px->click in 63.3ms, breaker trips=1, balance=1250
+[  5.53s] [test] balance validator: [['string:1250', True], ['string:0', True], ['string:1000000', True], ['string:1000001', False], ['string:1e+7', False], ['string:99.999', False], ['string:-5', False], ['string:', False], ['string: 1250', False], ['string:+1250', False], ['string:0x10', False], ['string:1_000', False], ['string:Infinity', False], ['number:1250', False], ['object:null', False]]
+[  5.53s] [test] requesting a fresh update; interceptor will corrupt it to balance='1e+7' in transit
+[server] received {'type': 'request_update'}
+[server] sent seq=5 (update reply, balance=1300)
+[  5.53s] [intercept] seq=5 CORRUPTING balance '1300' -> '1e+7' in transit
+[  5.53s] [intercept] seq=5 step=6 fib=8 delay=8000ms tile=active balance=1e+7
+[  7.75s] [intercept] seq=4 delivered to page
+[ 13.54s] [intercept] seq=5 delivered to page
+[ 13.55s] [page] console.error: [exception-boundary] Invalid balance received over WebSocket: "1e+7"
+[ 13.55s] [test] boundary watch: frames=482 redPixels=1529 displayedBalance=1250 boundary={'tripped': True, 'reason': 'Invalid balance received over WebSocket: "1e+7"', 'rawBalance': '1e+7', 'seq': 5, 't': 12536}
+[ 13.62s] [test] exception boundary tripped, last good balance 1250 kept, no silent corruption
+[server] websocket closed
+[ 13.76s] [summary] intercepted stream (seq, step, delay_ms, corrupted): [(0, 1, 1000, False), (1, 2, 1000, False), (2, 3, 2000, False), (3, 4, 3000, False), (4, 5, 5000, False), (5, 6, 8000, True)]
+[ 13.76s] [summary] Fibonacci delay schedule verified: [1000, 1000, 2000, 3000, 5000, 8000] ms
+[ 13.76s] [summary] ALL CHECKS PASSED
+[exit code: 0]

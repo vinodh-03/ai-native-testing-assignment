@@ -1,0 +1,54 @@
+Q3 run log — 2026-12-22T16:48:19Z
+node v24.22.1, python Python 3.12.3
+
+$ node --check shadow_pierce.js && node --check cdp_fallback.js && node --check test_node.js
+syntax OK (all three files)
+
+$ node test_node.js
+Q3 shadow-piercing unit tests (Node, DOM test double)
+        path: enterprise-portal >> shadow(open) > payment-terminal >> shadow(open) > security-sandbox >> shadow(open) > button[role=button][data-qa-state=unlocked-token]
+  PASS  open variant: recursion reaches button through 3 nested roots
+  PASS  class regeneration does not matter (obfuscated class changed)
+        sealed at: enterprise-portal >> shadow(open) > payment-terminal
+        hint: Target not reachable from page JS; escalate to CDP DOM pierce / Accessibility tree at the sealed host(s).
+  PASS  closed variant (the exhibit): sealed boundary reported, no false find
+  PASS  Layer-3 retained closed root: find succeeds when hook captured it
+  PASS  scoring: data-qa-state beats a same-text decoy button
+  PASS  ambiguity: two contract-matching buttons -> refuse to guess
+  PASS  deepSearch never consults class: predicate ignores class-only match
+  PASS  locked state is NOT clicked: data-qa-state=locked-token scores weak
+  PASS  contract on a non-button is ignored (role is required)
+  PASS  explicit role=button on a div satisfies the role requirement
+  PASS  aria-label is the accessible name when present
+  PASS  accessible name whitespace is normalised
+  PASS  two contract matches stay ambiguous even if one scores higher
+  PASS  multiple sealed boundaries are all reported with paths
+  PASS  cyclic shadow references terminate (cycle guard)
+        found after 150ms of retries
+  PASS  async wait: late-mounting component is found via re-traversal
+  PASS  async wait: sealed exhibit returns sealed at timeout, not a hang
+        pierced path: #document > enterprise-portal > #shadow-root(open) > #document-fragment > payment-terminal > #shadow-root(closed) > #document-fragment > security-sandbox > #shadow-root(open) > #document-fragment > button
+  PASS  CDP pierced walk reaches button through open>closed>open roots
+  PASS  CDP attrsOf handles flat pairs and odd-length attribute lists
+
+All 19 checks passed.
+Note: algorithm validation via test double. Browser behaviour (real closed-root sealing) is demonstrated by demo.html and verified headlessly by browser_check.py; the privileged CDP/accessibility fallback logic is unit-checked above, its live protocol run needs Chrome with --remote-debugging-port (see README).
+[exit code: 0]
+
+$ python3 browser_check.py   (headless Chromium via Playwright)
+plain: payment-terminal.shadowRoot === null -> True
+plain demo output:
+  instrumented (Layer-3 hook): false
+  status: sealed
+  visitedRoots: 2
+  sealed boundary at: enterprise-portal >> shadow(open) > payment-terminal
+  hint: Target not reachable from page JS; escalate to CDP DOM pierce / Accessibility tree at the sealed host(s).
+instrumented demo output:
+  instrumented (Layer-3 hook): true
+  status: found
+  visitedRoots: 4
+  path: enterprise-portal >> shadow(open) > payment-terminal >> shadow(closed, retained) > security-sandbox >> shadow(open) > button[role=button][data-qa-state=unlocked-token]
+  clicking the located button…
+  clicked. (Check the aria-live status inside the sandbox.)
+BROWSER CHECK PASSED: sealed without hook, found+clicked with hook
+[exit code: 0]

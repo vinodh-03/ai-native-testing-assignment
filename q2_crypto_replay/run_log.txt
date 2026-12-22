@@ -1,0 +1,84 @@
+========================================================================
+PATH A -- PROTECTED SERVER (replay protection ON): expect 409
+========================================================================
+  [server] listening on http://127.0.0.1:46325  mode=PROTECTED (replay -> 409)
+  PORT=46325
+  [server] POST /transactions -> "POST /transactions HTTP/1.1" 201 -
+  [server] PUT /transactions/txn-9e0a294c1da74524 -> "PUT /transactions/txn-9e0a294c1da74524 HTTP/1.1" 200 -
+  [server] PUT /transactions/txn-9e0a294c1da74524 -> "PUT /transactions/txn-9e0a294c1da74524 HTTP/1.1" 409 -
+  [server] GET /transactions/txn-9e0a294c1da74524 -> "GET /transactions/txn-9e0a294c1da74524 HTTP/1.1" 200 -
+17:23:49 INFO POST /transactions -> 201
+17:23:49 INFO extracted from headers: id=txn-9e0a294c1da74524 nonce=d0a5bfd2... salt=e93e3989... server_ts_us=1797960229004881
+17:23:49 INFO signed packet: ts_us=1797960229006291 mac=d575d4ee974d33b0... body={"amount":1500,"challenge_nonce":"d0a5bfd22fe2e3c9d70bbd06cd378ed4","status":"UPDATED"}
+17:23:49 INFO PUT (original) -> 200 {"id": "txn-9e0a294c1da74524", "status": "UPDATED", "amount": 1500, "mutation_count": 1}
+17:23:49 INFO PUT (REPLAY, identical packet) -> 409 {"error": "replay detected: nonce already consumed", "id": "txn-9e0a294c1da74524", "mutation_count": 1}
+17:23:49 INFO measured replay interval: 150.107 ms after PUT completion (target 150 ms, deviation +0.107 ms)
+17:23:49 INFO PASS: backend identified the replay and rejected it with HTTP 409
+17:23:49 INFO final state: {'id': 'txn-9e0a294c1da74524', 'amount': 1500, 'currency': 'INR', 'status': 'UPDATED', 'mutation_count': 1}
+17:23:49 INFO RESULT: PASS (replay rejected, interval 150.107 ms)
+[client exit code: 0]
+
+========================================================================
+PATH B -- VULNERABILITY DEMO (server --disable-replay-protection): expect duplicate success + HIGH-RISK alert
+========================================================================
+  [server] listening on http://127.0.0.1:46347  mode=!!! VULNERABLE DEMO MODE: replay protection DISABLED !!!
+  PORT=46347
+  [server] POST /transactions -> "POST /transactions HTTP/1.1" 201 -
+  [server] PUT /transactions/txn-33f89370710f41be -> "PUT /transactions/txn-33f89370710f41be HTTP/1.1" 200 -
+  [server] PUT /transactions/txn-33f89370710f41be -> "PUT /transactions/txn-33f89370710f41be HTTP/1.1" 200 -
+17:23:49 INFO POST /transactions -> 201
+17:23:49 INFO extracted from headers: id=txn-33f89370710f41be nonce=cff22d94... salt=86a7cd2e... server_ts_us=1797960229534381
+17:23:49 INFO signed packet: ts_us=1797960229535472 mac=e6b9070c7a059456... body={"amount":1500,"challenge_nonce":"cff22d94a36cbc4e51aa25c2649bd400","status":"UPDATED"}
+17:23:49 INFO PUT (original) -> 200 {"id": "txn-33f89370710f41be", "status": "UPDATED", "amount": 1500, "mutation_count": 1}
+17:23:49 INFO PUT (REPLAY, identical packet) -> 200 {"id": "txn-33f89370710f41be", "status": "UPDATED", "amount": 1500, "mutation_count": 2}
+17:23:49 INFO measured replay interval: 150.131 ms after PUT completion (target 150 ms, deviation +0.131 ms)
+17:23:49 CRITICAL [HIGH-RISK DATA-MUTATION VULNERABILITY] Replay attack succeeded: identical signed packet for transaction txn-33f89370710f41be was accepted twice (duplicate HTTP 200). The backend failed to enforce single-use nonce / replay protection, so a captured packet can re-apply a financial mutation. Replay interval was 150.131 ms.
+17:23:49 INFO DEMONSTRATION CONFIRMED: vulnerability alert was raised as designed against the unprotected mock.
+[client exit code: 0]
+
+========================================================================
+PATH C -- EDGE CASES (test_edge_cases.py): expect all PASS
+========================================================================
+Q2 edge-case tests against in-process gateway at http://127.0.0.1:38025
+[server] POST /transactions -> "POST /transactions HTTP/1.1" 201 -
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 401 -
+  PASS  tampered body with original MAC -> 401  (got 401)
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 401 -
+  PASS  tampered MAC header -> 401  (got 401)
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 401 -
+  PASS  missing MAC header -> 401  (got 401)
+[server] GET /transactions/txn-ecb656a9976944b1 -> "GET /transactions/txn-ecb656a9976944b1 HTTP/1.1" 200 -
+  PASS  rejected packets did not mutate state  (state={'id': 'txn-ecb656a9976944b1', 'amount': 1000, 'currency': 'INR', 'status': 'CREATED', 'mutation_count': 0})
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 422 -
+  PASS  expired timestamp, valid MAC -> 422  (got 422)
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 422 -
+  PASS  future timestamp beyond window -> 422  (got 422)
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 422 -
+  PASS  wrong nonce, valid MAC -> 422  (got 422)
+[server] PUT /transactions/txn-doesnotexist -> "PUT /transactions/txn-doesnotexist HTTP/1.1" 404 -
+  PASS  unknown transaction id -> 404  (got 404)
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 200 -
+  PASS  legitimate signed PUT -> 200, mutation_count 1  (got 200 {'id': 'txn-ecb656a9976944b1', 'status': 'UPDATED', 'amount': 1500, 'mutation_count': 1})
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 409 -
+  PASS  identical replay -> 409  (got 409)
+[server] PUT /transactions/txn-ecb656a9976944b1 -> "PUT /transactions/txn-ecb656a9976944b1 HTTP/1.1" 409 -
+  PASS  re-signed nonce reuse (new MAC) -> 409  (got 409)
+[server] GET /transactions/txn-ecb656a9976944b1 -> "GET /transactions/txn-ecb656a9976944b1 HTTP/1.1" 200 -
+  PASS  state mutated exactly once, amount is the first update  (state={'id': 'txn-ecb656a9976944b1', 'amount': 1500, 'currency': 'INR', 'status': 'UPDATED', 'mutation_count': 1})
+[server] POST /transactions -> "POST /transactions HTTP/1.1" 201 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 200 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 409 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 409 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 409 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 409 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 409 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 409 -
+[server] PUT /transactions/txn-d32cadfada184b73 -> "PUT /transactions/txn-d32cadfada184b73 HTTP/1.1" 409 -
+  PASS  8 concurrent identical PUTs: exactly one wins  (statuses=[200, 409, 409, 409, 409, 409, 409, 409])
+[server] GET /transactions/txn-d32cadfada184b73 -> "GET /transactions/txn-d32cadfada184b73 HTTP/1.1" 200 -
+  PASS  concurrent race mutated state exactly once  (state={'id': 'txn-d32cadfada184b73', 'amount': 1500, 'currency': 'INR', 'status': 'UPDATED', 'mutation_count': 1})
+
+All 14 edge-case checks passed.
+[edge-case exit code: 0]
+
+SUMMARY: protected path exit=0 (0=PASS), vulnerable-demo path exit=0 (0=alert demonstrated), edge-case path exit=0 (0=all PASS)

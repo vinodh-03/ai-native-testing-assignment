@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Q3 Shadow DOM exhibit — Vinod Gundu</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 52rem; }
+  pre  { background: #111; color: #eee; padding: 1rem; overflow-x: auto; }
+  button { padding: .6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Q3 exhibit: sealed closed-boundary Shadow DOM</h1>
+<p>Structure below reproduces the assignment exhibit exactly:
+<code>enterprise-portal#root-gateway &gt; shadow(open) &gt;
+payment-terminal.obfuscated_* &gt; shadow(<b>closed</b>) &gt;
+security-sandbox#iframe-sandbox-wrapper &gt; shadow(open) &gt;
+button.trigger-finalize[data-qa-state=unlocked-token]
+"Authorize Ledger Funds"</code>.
+The obfuscated class is regenerated on every reload, as in the exhibit.</p>
+
+<enterprise-portal id="root-gateway"></enterprise-portal>
+
+<p>
+  <button id="run-layer1">Run Layer 1: page-JS open-root traversal</button>
+</p>
+<p>Layer 3 demo (own-page instrumentation only): reload with
+<code>?instrument=1</code> — an <code>attachShadow</code> hook installed
+<i>before</i> the components are defined retains the closed root, and the
+same Layer-1 search then succeeds. Without the query flag, Layer 1 must
+report a sealed boundary at <code>payment-terminal</code>; that failure is
+the platform working as designed, and Layer 2 (CDP / accessibility tree,
+see <code>cdp_fallback.js</code>) is the correct escalation.</p>
+<pre id="out">Click the button above…</pre>
+
+<script>
+'use strict';
+/* ---- Layer 3 hook: ONLY effective because it runs before definitions ---- */
+const retainedRoots = new WeakMap();
+if (new URLSearchParams(location.search).has('instrument')) {
+  const original = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (init) {
+    const root = original.call(this, init);
+    retainedRoots.set(this, root); // retain even closed roots
+    return root;
+  };
+}
+
+/* ---- Exhibit components ---- */
+class SecuritySandbox extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML =
+      '<button class="trigger-finalize" data-qa-state="unlocked-token">' +
+      'Authorize Ledger Funds</button>' +
+      '<p aria-live="polite" id="status"></p>';
+    root.querySelector('button').addEventListener('click', () => {
+      root.getElementById('status').textContent =
+        'Ledger authorization triggered at ' + new Date().toLocaleTimeString();
+    });
+  }
+}
+class PaymentTerminal extends HTMLElement {
+  connectedCallback() {
+    // Guard against double-attach on reconnect; closed root is unreachable
+    // from outside, so track attachment on the instance itself.
+    if (this._attached) return;
+    this._attached = true;
+    const root = this.attachShadow({ mode: 'closed' }); // SEALED
+    root.innerHTML =
+      '<security-sandbox id="iframe-sandbox-wrapper"></security-sandbox>';
+  }
+}
+class EnterprisePortal extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    const root = this.attachShadow({ mode: 'open' });
+    // Obfuscated class regenerated per reload, exactly the exhibit's trap:
+    const obfuscated = 'obfuscated_' +
+      Math.random().toString(36).slice(2, 8);
+    root.innerHTML = `<payment-terminal class="${obfuscated}"></payment-terminal>`;
+  }
+}
+customElements.define('security-sandbox', SecuritySandbox);
+customElements.define('payment-terminal', PaymentTerminal);
+customElements.define('enterprise-portal', EnterprisePortal);
+</script>
+<script src="shadow_pierce.js"></script>
+<script>
+'use strict';
+document.getElementById('run-layer1').addEventListener('click', async () => {
+  const out = document.getElementById('out');
+  const instrumented = new URLSearchParams(location.search).has('instrument');
+  const result = await window.ShadowPierce.waitForAuthorizeButton(document, {
+    timeoutMs: 1500,
+    retainedRoots: instrumented ? retainedRoots : undefined,
+  });
+  const lines = [
+    `instrumented (Layer-3 hook): ${instrumented}`,
+    `status: ${result.status}`,
+    `visitedRoots: ${result.visitedRoots}`,
+  ];
+  if (result.status === 'found') {
+    lines.push('path: ' + result.path.join(' > '));
+    lines.push('clicking the located button…');
+    result.element.click();
+    lines.push('clicked. (Check the aria-live status inside the sandbox.)');
+  } else if (result.status === 'sealed') {
+    for (const b of result.sealedBoundaries) {
+      lines.push('sealed boundary at: ' + b.path.join(' > '));
+    }
+    lines.push('hint: ' + result.hint);
+  }
+  out.textContent = lines.join('\n');
+});
+</script>
+</body>
+</html>
